@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+.venv/
+.spyproject/
+.env
+.streamlit/secrets.toml
+data/
+results/
