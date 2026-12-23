@@ -60,6 +60,10 @@ def with_hour_labels(frame):
 
 def main():
     st.set_page_config(page_title="工商业储能仿真", layout="wide")
+    if (ROOT / "results/validation/summary.csv").exists():
+        from validation_view import render
+        render()
+        return
     st.title("工商业储能滚动调度仿真")
     st.caption("2025 年 4 月｜模拟负荷｜1 小时调度｜按月最大需量结算")
 

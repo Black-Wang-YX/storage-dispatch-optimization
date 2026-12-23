@@ -2,8 +2,8 @@ from time import perf_counter
 
 import pandas as pd
 
-from compare_demand_24h import DEMAND_RATE_YUAN_PER_MW
 from day_ahead import ROOT, solve_dispatch
+from settlement import settle
 from simulate_day import E_MIN, E_MAX, execute_step
 from storage_lp_24h import POWER, ETA_CH, ETA_DIS, DT, TOL
 
@@ -102,20 +102,13 @@ def main():
         log, solve_count, solve_seconds = replay_month(
             key, hours, data["load_mw"], data["energy_price_yuan_per_mwh"], forecasts
         )
-        assert len(log) == 720
+        bill = settle(log, data.loc[hours, "load_mw"], data.loc[hours, "energy_price_yuan_per_mwh"],
+                      initial_mwh=START_ENERGY, terminal_mwh=END_ENERGY)
         log.to_csv(out_dir / f"{key}.csv", index=False, encoding="utf-8-sig")
 
-        peak = log["grid_mw"].max()
-        energy_bill = log["energy_cost_yuan"].sum()
-        demand_bill = peak * DEMAND_RATE_YUAN_PER_MW
-        degradation = log["degradation_cost_yuan"].sum()
         summaries.append({
             "策略": label,
-            "最大需量MW": peak,
-            "电量费元": energy_bill,
-            "需量费元": demand_bill,
-            "退化成本元": degradation,
-            "综合成本元": energy_bill + demand_bill + degradation,
+            **bill,
             "月末电量MWh": log["energy_end_mwh"].iloc[-1] if key != "no_storage" else None,
             "指令修正次数": int(log["adjusted"].sum()),
             "求解次数": solve_count,

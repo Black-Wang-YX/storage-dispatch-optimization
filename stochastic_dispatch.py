@@ -9,7 +9,57 @@ from compare_demand_24h import (
     DEGRADATION_RATE_YUAN_PER_MWH,
 )
 from day_ahead import ROOT, solve_dispatch
-from storage_lp_24h import CAPACITY, POWER, SOC_MIN, SOC_MAX, ETA_CH, ETA_DIS, DT
+from storage_lp_24h import CAPACITY, POWER, SOC_MIN, SOC_MAX, ETA_CH, ETA_DIS, DT, TOU_PRICE, TOL
+
+
+COST_TOL_YUAN = 1e-5
+
+
+def _select_peak_plan(m, solver, price, historical_peak_mw, first):
+    """在首层解的费用容差内，降低各场景当前连续峰段的平均最大购电功率。"""
+    n = 0
+    for tariff in price:
+        if tariff != TOU_PRICE.max():
+            break
+        n += 1
+    if n < 2:
+        return {**first, "selection": "skipped"}
+
+    count = len(m.S)
+    before = sum(max(pyo.value(m.grid[s, t]) for t in range(n)) for s in m.S) / count
+    budget = first["expected_cost_yuan"]
+    m.cost_limit = pyo.Constraint(expr=m.objective.expr <= budget)
+    m.objective.deactivate()
+    # 这里单独建峰段变量，避免历史月峰值掩盖当前时段内的差别。
+    m.block_peak = pyo.Var(m.S, domain=pyo.NonNegativeReals)
+    m.block_limit = pyo.Constraint(
+        m.S, range(n), rule=lambda m, s, t: m.grid[s, t] <= m.block_peak[s]
+    )
+    m.secondary = pyo.Objective(expr=sum(m.block_peak[s] for s in m.S) / count)
+    try:
+        result = solver.solve(m, load_solutions=False)
+    except RuntimeError:
+        return {**first, "selection": "solver_error"}
+    if not pyo.check_optimal_termination(result):
+        return {**first, "selection": "not_optimal"}
+    m.solutions.load_from(result)
+    # 次目标不直接惩罚月峰值变量，按实际计划购电重算可达到的最小峰值。
+    for s in m.S:
+        peak = max(pyo.value(m.grid[s, t]) for t in m.T)
+        m.peak[s].set_value(max(historical_peak_mw, peak))
+    cost = pyo.value(m.objective.expr)
+    after = pyo.value(m.secondary)
+    if not np.isfinite(cost) or cost > budget + COST_TOL_YUAN:
+        return {**first, "selection": "cost_rejected"}
+    if not np.isfinite(after) or before - after <= TOL:
+        return {**first, "selection": "unchanged"}
+    return {
+        "charge_mw": pyo.value(m.charge[0, 0]),
+        "discharge_mw": pyo.value(m.discharge[0, 0]),
+        "expected_cost_yuan": cost,
+        "selection": "selected",
+        "block_peak_drop_mw": before - after,
+    }
 
 
 def make_scenarios(point_forecast, issued_at, residual_paths, count=7):
@@ -31,7 +81,7 @@ def make_scenarios(point_forecast, issued_at, residual_paths, count=7):
 
 
 def solve_stochastic(scenarios, price, initial_mwh, historical_peak_mw,
-                     terminal_mwh=None, fixed_first=None):
+                     terminal_mwh=None, fixed_first=None, *, peak_tiebreak=False):
     started = perf_counter()
     scenario_count, hours = scenarios.shape
     price = np.asarray(price, dtype=float)
@@ -99,15 +149,22 @@ def solve_stochastic(scenarios, price, initial_mwh, historical_peak_mw,
         total += DEMAND_RATE_YUAN_PER_MW * (m.peak[s] - historical_peak_mw)
 
     m.objective = pyo.Objective(expr=total / scenario_count, sense=pyo.minimize)
-    result = pyo.SolverFactory("appsi_highs").solve(m)
+    solver = pyo.SolverFactory("appsi_highs")
+    result = solver.solve(m)
     pyo.assert_optimal_termination(result)
 
-    return {
+    first = {
         "charge_mw": pyo.value(m.charge[0, 0]),
         "discharge_mw": pyo.value(m.discharge[0, 0]),
         "expected_cost_yuan": pyo.value(m.objective),
-        "solve_seconds": perf_counter() - started,
     }
+    plan = first
+    if peak_tiebreak:
+        plan = _select_peak_plan(m, solver, price, historical_peak_mw, first)
+        plan["first_discharge_mw"] = first["discharge_mw"]
+        plan["first_cost_yuan"] = first["expected_cost_yuan"]
+    plan["solve_seconds"] = perf_counter() - started
+    return plan
 
 
 def main():

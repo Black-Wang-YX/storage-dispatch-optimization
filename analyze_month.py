@@ -1,18 +1,8 @@
 import pandas as pd
 
-from compare_demand_24h import DEMAND_RATE_YUAN_PER_MW
 from day_ahead import ROOT
+from settlement import settle
 from simulate_month import replay_month
-
-
-def summarize(log):
-    peak = float(log["grid_mw"].max())
-    cost = (
-        log["energy_cost_yuan"].sum()
-        + DEMAND_RATE_YUAN_PER_MW * peak
-        + log["degradation_cost_yuan"].sum()
-    )
-    return peak, cost
 
 
 def main():
@@ -51,13 +41,17 @@ def main():
     assert perfect["forecast_mw"].notna().all()
 
     hours = logs["day_ahead"].index
+    actual = data.loc[hours, "load_mw"]
+    price = data.loc[hours, "energy_price_yuan_per_mwh"]
     for name in ["day_ahead", "rolling"]:
         oracle_log, _, _ = replay_month(
             name, hours, data["load_mw"], data["energy_price_yuan_per_mwh"],
             perfect.groupby("issued_at"),
         )
-        hgb_peak, hgb_cost = summarize(logs[name])
-        oracle_peak, oracle_cost = summarize(oracle_log)
+        hgb = settle(logs[name].reset_index(), actual, price)
+        oracle = settle(oracle_log, actual, price)
+        hgb_peak, hgb_cost = hgb["最大需量MW"], hgb["综合成本元"]
+        oracle_peak, oracle_cost = oracle["最大需量MW"], oracle["综合成本元"]
         print(
             f"{name} | HGB 峰值 {hgb_peak:.4f} MW"
             f" | 完美预测峰值 {oracle_peak:.4f} MW"

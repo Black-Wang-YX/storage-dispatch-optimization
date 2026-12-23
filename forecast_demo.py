@@ -11,14 +11,12 @@ ROOT = Path(__file__).resolve().parent
 TEST_START = pd.Timestamp("2025-04-01")
 
 
-def make_demo_data():
-    timestamps = pd.date_range(
-        "2025-01-01", "2025-05-01", freq="h", inclusive="left"
-    )
-    rng = np.random.default_rng(42)
+def make_demo_data(start="2025-01-01", end="2025-05-01", seed=42):
+    timestamps = pd.date_range(start, end, freq="h", inclusive="left")
+    rng = np.random.default_rng(seed)
 
     # 沿用现有日负荷曲线，增加周末差异、日间波动和小时噪声。
-    weekend_factor = np.where(timestamps.dayofweek >= 5, 0.8, 1.0)
+    weekend_factor = np.where(timestamps.day_of_week >= 5, 0.8, 1.0)
     daily_noise = np.repeat(rng.normal(0, 0.15, len(timestamps) // 24), 24)
     load = (
         LOAD[timestamps.hour] * weekend_factor
@@ -50,7 +48,7 @@ def make_forecast_examples(data):
         "target_at": timestamps[target],
         "lead_hours": lead,
         "target_hour": timestamps[target].hour,
-        "target_weekday": timestamps[target].dayofweek,
+        "target_weekday": timestamps[target].day_of_week,
         "last_observed_mw": load[issued - 1],
         "past_24h_mean_mw": past_24h_mean[issued],
         "yesterday_same_hour_mw": load[target - 24],
@@ -59,8 +57,7 @@ def make_forecast_examples(data):
     })
 
 
-def main():
-    data = make_demo_data()
+def predict_from_march(data):
     examples = make_forecast_examples(data)
 
     # 训练样本的目标时点必须在 4 月之前。
@@ -75,6 +72,12 @@ def main():
     model = HistGradientBoostingRegressor(max_iter=120, random_state=42)
     model.fit(train[features], train["actual_mw"])
     test["forecast_mw"] = model.predict(test[features])
+    return test
+
+
+def main():
+    data = make_demo_data()
+    test = predict_from_march(data)
 
     (ROOT / "data").mkdir(exist_ok=True)
     (ROOT / "results" / "forecast").mkdir(parents=True, exist_ok=True)

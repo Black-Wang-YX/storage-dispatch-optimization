@@ -15,7 +15,9 @@ ROOT = Path(__file__).resolve().parent
 
 
 def solve_dispatch(load_mw, price, initial_mwh, historical_peak_mw,
-                   terminal_mwh=None):
+                   terminal_mwh=None, *, peak_margin_mw=0.0):
+    if not np.isfinite(peak_margin_mw) or peak_margin_mw < 0:
+        raise ValueError("需量裕度必须为非负有限值")
     load_mw = np.asarray(load_mw, dtype=float)
     price = np.asarray(price, dtype=float)
     n = len(load_mw)
@@ -47,6 +49,8 @@ def solve_dispatch(load_mw, price, initial_mwh, historical_peak_mw,
 
         A_ub[2 * n + t, t] = 1.0
         A_ub[2 * n + t, peak_idx] = -1.0
+        # 预测购电 + 裕度 <= 计费峰值。历史峰值和功率平衡使用原值。
+        b_ub[2 * n + t] = -peak_margin_mw
 
     result = linprog(
         cost, A_eq=A_eq, b_eq=b_eq, A_ub=A_ub, b_ub=b_ub,

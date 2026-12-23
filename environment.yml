@@ -10,3 +10,4 @@ dependencies:
   - pyomo
   - highspy
   - streamlit
+  - altair

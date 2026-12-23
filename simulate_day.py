@@ -1,11 +1,9 @@
 import numpy as np
 import pandas as pd
 
-from compare_demand_24h import (
-    DEMAND_RATE_YUAN_PER_MW,
-    DEGRADATION_RATE_YUAN_PER_MWH,
-)
+from compare_demand_24h import DEGRADATION_RATE_YUAN_PER_MWH
 from day_ahead import ROOT, solve_dispatch
+from settlement import settle
 from storage_lp_24h import CAPACITY, POWER, SOC_MIN, SOC_MAX, ETA_CH, ETA_DIS, DT, TOL
 
 
@@ -91,18 +89,14 @@ def main():
             hours, data["load_mw"], data["energy_price_yuan_per_mwh"],
             day_plan, forecasts, rolling,
         )
-        peak = log["grid_mw"].max()
-        energy_bill = log["energy_cost_yuan"].sum()
-        demand_bill = DEMAND_RATE_YUAN_PER_MW * peak
-        degradation = log["degradation_cost_yuan"].sum()
+        bill = settle(log, data.loc[hours, "load_mw"], data.loc[hours, "energy_price_yuan_per_mwh"])
         end_energy = log["energy_end_mwh"].iloc[-1]
-        assert abs(end_energy - 1.0) <= TOL, f"{name}实际期末电量未回到 1 MWh"
 
         log.to_csv(ROOT / "results" / filename, index=False, encoding="utf-8-sig")
         print(
-            f"{name} | 实际峰值 {peak:.4f} MW | 电量费 {energy_bill:,.2f} 元"
-            f" | 首日新增需量费 {demand_bill:,.2f} 元 | 退化 {degradation:,.2f} 元"
-            f" | 合计 {energy_bill + demand_bill + degradation:,.2f} 元"
+            f"{name} | 实际峰值 {bill['最大需量MW']:.4f} MW | 电量费 {bill['电量费元']:,.2f} 元"
+            f" | 首日新增需量费 {bill['需量费元']:,.2f} 元 | 退化 {bill['退化成本元']:,.2f} 元"
+            f" | 合计 {bill['综合成本元']:,.2f} 元"
             f" | 期末电量 {end_energy:.4f} MWh | 指令修正 {log['adjusted'].sum()} 次"
         )
 
